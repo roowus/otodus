@@ -1244,9 +1244,9 @@ html.native-shell .app-layout {
 }
 
 /* Corner junction: where a vertical and a horizontal seam cross, one drag reshapes every pane
-   around the crossing. It is a DOT, always visible, because an invisible grip is undiscoverable:
-   the seams cross in a plain gap, so without a mark there is nothing to aim at. Hover or drag
-   blooms it into a four-way crosshair and switches the cursor to match. */
+   around the crossing. The dot is drawn in the seams' own colour so the joint reads as the same
+   material as the lines, at a size that matches their weight. The crosshair is gone: the four-way
+   cursor already says what happens, so a second indicator was noise. */
 .split-corner-grip {
   position: absolute;
   width: 22px;
@@ -1260,63 +1260,36 @@ html.native-shell .app-layout {
   touch-action: none;
 }
 
-/* the dot itself: solid enough to find, small enough not to shout */
-.split-corner-grip::before {
-  content: '';
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  /* Why the muted foreground, not the divider colour: the seams are --split-divider (#262626 on
-     this theme), so a dot in that tone sits invisibly on the line it is meant to mark. It reads as
-     "two lines and no dot", which is exactly what happened. */
-  background: var(--muted-foreground);
-  /* a ring in the bar's own colour keeps the dot legible over any seam */
-  box-shadow: 0 0 0 2px var(--tab-bar, var(--card));
-  transition:
-    background 100ms ease,
-    transform 100ms ease,
-    box-shadow 100ms ease;
-}
-
-/* the crosshair arms: hidden until the pointer is on the junction */
+/* The moat: a band of the bar's own colour, growing out of the crossing, painted OVER the seam
+   lines so they stop short of the dot and the joint reads as one piece rather than two lines that
+   happen to overlap. Its radius is the visual gap around the dot. */
 .split-corner-grip::after {
   content: '';
   position: absolute;
-  inset: 4px;
-  background:
-    linear-gradient(
-      0deg,
-      transparent calc(50% - 1px),
-      var(--ring) calc(50% - 1px),
-      var(--ring) calc(50% + 1px),
-      transparent calc(50% + 1px)
-    ),
-    linear-gradient(
-      90deg,
-      transparent calc(50% - 1px),
-      var(--ring) calc(50% - 1px),
-      var(--ring) calc(50% + 1px),
-      transparent calc(50% + 1px)
-    );
-  opacity: 0;
-  transform: scale(0.7);
+  inset: 0;
+  background: var(--tab-bar, var(--card));
+  border-radius: 50%;
+}
+
+/* The dot: same colour as the seams, at the seams' own weight (3px), so it reads as the lines
+   thickening into a handle rather than a separate badge. */
+.split-corner-grip::before {
+  content: '';
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--split-divider-setting, var(--split-divider));
+  z-index: 1;
   transition:
-    opacity 110ms ease,
-    transform 110ms ease;
+    background 100ms ease,
+    transform 100ms ease;
 }
 
 .split-corner-grip:hover::before,
 .split-corner-grip.is-dragging::before {
-  background: var(--ring);
-  transform: scale(0.6);
-  box-shadow: 0 0 0 3px var(--tab-bar, var(--card));
-}
-
-.split-corner-grip:hover::after,
-.split-corner-grip.is-dragging::after {
-  opacity: 1;
-  transform: scale(1);
+  background: var(--split-divider-hover);
+  transform: scale(1.15);
 }
 
 .tab-group-split-resize-handle:hover::after,

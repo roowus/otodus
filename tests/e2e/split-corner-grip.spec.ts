@@ -125,14 +125,20 @@ test('an L-shaped layout gets a grip at each seam where they meet', async ({ orc
   await ensureTerminalVisible(orcaPage)
   await buildQuad(orcaPage, worktreeId)
 
-  // Move the right column's split lower, so the two horizontal seams no longer align.
-  const rightPath = 'second'
+  // Move the right column's split lower, so the two horizontal seams no longer align. A second
+  // grip exists only once the seams are far enough apart to be separate crossings, so wait for
+  // the geometry to settle rather than counting immediately.
   await orcaPage.evaluate(
-    ({ id, path }) => window.__store!.getState().setTabGroupSplitRatio(id, path, 0.72),
-    { id: worktreeId, path: rightPath }
+    ({ id }) => window.__store!.getState().setTabGroupSplitRatio(id, 'second', 0.72),
+    { id: worktreeId }
   )
 
-  await expect.poll(async () => (await readSeams(orcaPage)).grips.length).toBe(2)
+  await expect
+    .poll(async () => {
+      const seams = await readSeams(orcaPage)
+      return seams.grips.length === 2 && Math.abs(seams.horizontals[0] - seams.horizontals[1]) > 20
+    })
+    .toBe(true)
 })
 
 test('dragging an L-shape T-grip moves its own seam and the column seam, not the far one', async ({
@@ -289,4 +295,54 @@ test('the junction dot is visible at rest, not only on hover', async ({ orcaPage
   })
   expect(contrast).not.toBeNull()
   expect(contrast!).toBeGreaterThan(40)
+})
+
+/**
+ * The dot must stay on the crossing for the whole gesture. It used to freeze and then snap: the
+ * grip positions were recomputed on animation frames while the flexes were written on every
+ * pointermove, so between frames the dot sat at the previous crossing.
+ */
+test('the grip stays on the crossing through a long drag', async ({ orcaPage }) => {
+  await orcaPage.setViewportSize({ width: 1280, height: 800 })
+  await waitForSessionReady(orcaPage)
+  const worktreeId = await waitForActiveWorktree(orcaPage)
+  await ensureTerminalVisible(orcaPage)
+  await buildQuad(orcaPage, worktreeId)
+  await expect.poll(async () => (await readSeams(orcaPage)).grips.length).toBe(1)
+
+  const box = (await orcaPage.locator('.split-corner-grip').boundingBox())!
+  const cx = box.x + box.width / 2
+  const cy = box.y + box.height / 2
+  await orcaPage.mouse.move(cx, cy)
+  await orcaPage.mouse.down()
+
+  const sample = async (): Promise<{ grip: number[]; cross: number[] }> =>
+    orcaPage.evaluate(() => {
+      const grip = document.querySelector('.split-corner-grip')!.getBoundingClientRect()
+      const handles = [...document.querySelectorAll('.tab-group-split-resize-handle')]
+      const horizontal = handles.find((el) => el.classList.contains('is-horizontal'))!
+      const vertical = handles.find((el) => el.classList.contains('is-vertical'))!
+      const h = horizontal.getBoundingClientRect()
+      const v = vertical.getBoundingClientRect()
+      return {
+        grip: [Math.round(grip.left + grip.width / 2), Math.round(grip.top + grip.height / 2)],
+        cross: [Math.round(v.left + v.width / 2), Math.round(h.top + h.height / 2)]
+      }
+    })
+
+  // Wiggle the way a person does while settling a divider.
+  for (const [dx, dy] of [
+    [40, 30],
+    [90, 60],
+    [130, 80],
+    [90, 100],
+    [150, 40],
+    [110, 90]
+  ]) {
+    await orcaPage.mouse.move(cx + dx, cy + dy, { steps: 6 })
+    const at = await sample()
+    expect(Math.abs(at.grip[0] - at.cross[0])).toBeLessThanOrEqual(4)
+    expect(Math.abs(at.grip[1] - at.cross[1])).toBeLessThanOrEqual(4)
+  }
+  await orcaPage.mouse.up()
 })

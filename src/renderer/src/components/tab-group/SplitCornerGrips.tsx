@@ -114,6 +114,8 @@ export function SplitCornerGrips({
   const [joints, setJoints] = useState<SplitCornerJoint[]>([])
   const [dragging, setDragging] = useState(false)
   const cleanupRef = useRef<(() => void) | null>(null)
+  /** Re-place this grip from the live seams right now; set on pointerdown, cleared on release. */
+  const followRef = useRef<((joint: SplitCornerJoint) => void) | null>(null)
 
   // Re-measure when the tree changes shape or the window resizes; the handles move with both.
   useEffect(() => {
@@ -185,6 +187,27 @@ export function SplitCornerGrips({
         return first / total
       })
       const dragged: { handleIndex: number; ratio: number }[] = []
+      // Place the grip where its own seams now cross. Recomputed from the DOM each move, so it
+      // reflects the flexes just written rather than the previous frame's layout.
+      followRef.current = (target: SplitCornerJoint) => {
+        const live = measureJoints(rootRef.current ?? document.body)
+        const matching = live.joints.find(
+          (candidate) =>
+            candidate.horizontal.some((index) => target.horizontal.includes(index)) &&
+            candidate.vertical.some((index) => target.vertical.includes(index))
+        )
+        if (!matching) {
+          return
+        }
+        setJoints((current) =>
+          current.map((candidate) =>
+            candidate.horizontal.some((index) => target.horizontal.includes(index)) &&
+            candidate.vertical.some((index) => target.vertical.includes(index))
+              ? { ...candidate, x: matching.x, y: matching.y }
+              : candidate
+          )
+        )
+      }
 
       const onPointerMove = (moveEvent: PointerEvent): void => {
         if (moveEvent.pointerId !== pointerId) {
@@ -209,9 +232,14 @@ export function SplitCornerGrips({
           drag.secondPane.style.flex = `${1 - clamped} 1 0%`
           dragged[index] = { handleIndex: drag.handleIndex, ratio: clamped }
         })
+        // Why on every move: the observers fire on their own frame, so between them the dot sat at
+        // the previous crossing while the seams had already moved, then snapped forward. Reading
+        // the dragged seams here keeps the dot on them move by move.
+        followRef.current?.(joint)
       }
 
       const cleanup = (): void => {
+        followRef.current = null
         if (cleanupRef.current !== cleanup) {
           return
         }
@@ -249,7 +277,7 @@ export function SplitCornerGrips({
       window.addEventListener('blur', onPointerUp)
       cleanupRef.current = cleanup
     },
-    [onRatiosChange]
+    [onRatiosChange, rootRef]
   )
 
   if (joints.length === 0) {

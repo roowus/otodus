@@ -85,9 +85,18 @@ const PACKAGED_MAIN_SOURCE_RE = /^out\/main\/.+\.js$/
 const TYPE_DECLARATION_ARTIFACT_RE = /\.d\.(?:c|m)?ts(?:\.map)?$/
 const JS_SOURCE_MAP_ARTIFACT_RE = /\.(?:c|m)?js\.map$/
 
+// Why the extras: this guard runs on the packaging Node, which can be older than the Electron it
+// ships. `node:sqlite` exists in Electron 43's runtime but not in Node 22's builtinModules, so
+// inheriting the local list flagged a real builtin as a missing npm package and blocked packaging.
+// Extras must stay builtins of the Electron runtime; adding an npm package here would blind the
+// guard for that package.
+const RUNTIME_ONLY_BUILTINS = ['sqlite', 'sqlite/promise']
+
 const NODE_BUILTINS = new Set([
   ...builtinModules,
-  ...builtinModules.map((moduleName) => `node:${moduleName}`)
+  ...builtinModules.map((moduleName) => `node:${moduleName}`),
+  ...RUNTIME_ONLY_BUILTINS,
+  ...RUNTIME_ONLY_BUILTINS.map((moduleName) => `node:${moduleName}`)
 ])
 
 function packageNameFromSpecifier(specifier) {
