@@ -57,4 +57,8 @@ echo "  -> resources/icon.png (256x256)"
 node "$PROJECT_DIR/config/scripts/desktop-distribution/windows/trim-windows-icon-source.mjs"
 echo "  -> resources/build/icon.ico (trimmed, filled multi-size ICO)"
 
+# The Dock PNGs are rendered edge-to-edge; inset them onto Apple's 824/1024 grid so the dev app and
+# the app-icons do not draw larger than every neighbour. Must run before the done line.
+node "$PROJECT_DIR/config/scripts/desktop-distribution/macos/inset-app-icon-pngs.mjs"
+
 echo "Done! Icons generated in resources/build/ and resources/"

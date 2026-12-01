@@ -91,20 +91,45 @@ export function seamEndsAtJoints(
   return [...out.entries()].map(([index, sides]) => ({ index, ...sides }))
 }
 
-/** Applies the seam-end marks and the gap width to the DOM. Called outside any state updater. */
+/**
+ * Opens a hole in each seam where a joint sits.
+ *
+ * Ends used to be pulled back with `left`/`right` insets, which works when a joint is at a seam's
+ * end but not when it is mid-span: a T's column seam crosses one joint partway down, so no end
+ * inset can open a hole there. The line is masked instead, which leaves a genuine transparent gap
+ * at any position along it.
+ */
 function applySeamGaps(
   root: HTMLElement,
   handles: readonly SplitSeam[],
   joints: SplitCornerJoint[]
 ): void {
-  const ends = seamEndsAtJoints(joints, handles)
   const elements = [...root.querySelectorAll<HTMLElement>('.tab-group-split-resize-handle')]
+  const radius = JOINT_GAP_PX / 2
   elements.forEach((element, index) => {
-    const marks = ends.find((entry) => entry.index === index)
-    element.toggleAttribute('data-split-gap-start', marks?.start ?? false)
-    element.toggleAttribute('data-split-gap-end', marks?.end ?? false)
+    const seam = handles[index]
+    if (!seam) {
+      return
+    }
+    // Every joint this seam takes part in, measured along the seam's own axis.
+    const holes = joints
+      .filter((joint) => joint.horizontal.includes(index) || joint.vertical.includes(index))
+      .map((joint) => (seam.direction === 'horizontal' ? joint.x - seam.left : joint.y - seam.top))
+    if (holes.length === 0) {
+      element.style.removeProperty('--split-seam-mask')
+      return
+    }
+    // A transparent disc at each crossing; a transparent margin leaves the rest of the line intact.
+    const discs = holes
+      .map(
+        (at) =>
+          `radial-gradient(circle ${radius}px at ${
+            seam.direction === 'horizontal' ? `${at}px 50%` : `50% ${at}px`
+          }, transparent 99%, #000 100%)`
+      )
+      .join(',')
+    element.style.setProperty('--split-seam-mask', discs)
   })
-  root.style.setProperty('--split-joint-gap', `${JOINT_GAP_PX / 2}px`)
 }
 
 /** Measures the handles in this subtree and returns the joints between their seams. */

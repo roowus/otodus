@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import {
+  decodePng,
+  findOpaqueBounds
+} from '../../config/scripts/desktop-distribution/windows/trim-windows-icon-source.mjs'
+import { APPLE_ICON_TILE_RATIO } from '../../config/scripts/desktop-distribution/macos/inset-macos-icon-canvas.mjs'
 
 const rendererRoot = import.meta.dirname
 const logoSvg = readFileSync(join(rendererRoot, '..', '..', 'resources', 'logo.svg'), 'utf8')
@@ -70,5 +75,33 @@ describe('docs site logo', () => {
     const body = documentBody(docsLogoSvg)
     expect(body.startsWith('<svg')).toBe(true)
     expect(body.endsWith('</svg>')).toBe(true)
+  })
+})
+
+// The Dock icons drawn from PNGs must sit on Apple's grid. An edge-to-edge tile renders ~24%
+// larger than every neighbour, which is a real, visible defect: the dev app and the blue icon both
+// shipped that way. Apple's grid is an 824px tile in a 1024px canvas, so every edge needs a margin.
+describe('app icon grid', () => {
+  const icons = [
+    ['dev icon', join(rendererRoot, '..', '..', 'resources', 'icon-dev.png')],
+    ['classic icon', join(rendererRoot, '..', '..', 'resources', 'icon.png')],
+    ['blue icon', join(rendererRoot, '..', '..', 'resources', 'app-icons', 'app-blue.png')],
+    [
+      'watercolor icon',
+      join(rendererRoot, '..', '..', 'resources', 'app-icons', 'app-watercolor.png')
+    ]
+  ] as const
+
+  it.each(icons)('%s keeps an Apple-grid margin on every edge', (_name, path) => {
+    const image = decodePng(readFileSync(path))
+    const bounds = findOpaqueBounds(image)
+    expect(bounds, 'the icon has no opaque pixels').toBeTruthy()
+    // The tile is 824 of 1024, so each edge needs half the leftover: 100px at 1024. Allow a pixel
+    // of rounding at the smaller sizes.
+    const expected = Math.round((image.width * (1 - APPLE_ICON_TILE_RATIO)) / 2)
+    expect(bounds!.minX).toBeGreaterThanOrEqual(expected - 1)
+    expect(bounds!.minY).toBeGreaterThanOrEqual(expected - 1)
+    expect(image.width - (bounds!.minX + bounds!.width)).toBeGreaterThanOrEqual(expected - 1)
+    expect(image.height - (bounds!.minY + bounds!.height)).toBeGreaterThanOrEqual(expected - 1)
   })
 })

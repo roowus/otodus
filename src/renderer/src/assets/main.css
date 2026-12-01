@@ -1286,28 +1286,17 @@ html.native-shell .app-layout {
  * from the top or the bottom. `--split-joint-gap` is published on the pane root by JS, so the void
  * is real empty space and nothing is painted over whatever sits underneath.
  */
-/* Why plain rules, not a nested @layer: the whole of main.css already sits inside `@layer base`,
-   so an `@layer utilities { ... }` here is a SUB-layer of base and loses to base's own rules. The
-   gap rules therefore live unlayered-in-base, after the seam rules, which is what wins here.
-   Why presence selectors: the attribute is written by toggleAttribute, so its value is empty. */
-.tab-group-split-resize-handle.is-horizontal[data-split-gap-start]::after {
-  left: var(--split-joint-gap, 0px);
-  right: 0;
-}
-
-.tab-group-split-resize-handle.is-horizontal[data-split-gap-end]::after {
-  left: 0;
-  right: var(--split-joint-gap, 0px);
-}
-
-.tab-group-split-resize-handle.is-vertical[data-split-gap-start]::after {
-  top: var(--split-joint-gap, 0px);
-  bottom: 0;
-}
-
-.tab-group-split-resize-handle.is-vertical[data-split-gap-end]::after {
-  top: 0;
-  bottom: var(--split-joint-gap, 0px);
+/* Why a mask, not edge insets: a joint at the END of a seam can be opened by pulling that end
+   back, but a T's column seam crosses a joint partway down, and no end inset opens a hole in the
+   middle of a line. The line itself is masked, which leaves a truly transparent gap wherever a
+   joint sits. The mask is built in JS per seam (--split-seam-mask); a margin keeps the rest of the
+   line intact. Why plain rules here: main.css already sits inside `@layer base`, so a nested
+   `@layer utilities` would be a sub-layer of base and lose to base's own seam rules. */
+.tab-group-split-resize-handle::after {
+  -webkit-mask-image: var(--split-seam-mask, none);
+  mask-image: var(--split-seam-mask, none);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
 }
 
 .tab-group-split-resize-handle:hover::after,

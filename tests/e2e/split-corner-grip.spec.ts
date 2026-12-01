@@ -219,26 +219,40 @@ test('pressing a corner grip without dragging leaves every seam where it was', a
 async function buildTee(page: Page, worktreeId: string): Promise<void> {
   await page.evaluate((id) => {
     const st = () => window.__store!.getState()
-    const root = st().activeGroupIdByWorktree[id]!
-    // Split right, then split the LEFT pane down: the right pane spans both rows, so the column
-    // seam is crossed twice. This is the T the corner-grip work cares about. (Splitting down first
-    // gives a row split whose top pane then splits, a single junction.)
-    const right = st().createEmptySplitGroup(id, root, 'right')
-    void right
-    st().createEmptySplitGroup(id, root, 'down')
     type Node = { type: 'leaf'; groupId: string } | { type: 'split'; first: Node; second: Node }
-    const ids: string[] = []
-    const walk = (node: Node): void => {
-      if (node.type === 'leaf') {
-        ids.push(node.groupId)
-        return
+    const leaves = (node: Node): string[] =>
+      node.type === 'leaf' ? [node.groupId] : [...leaves(node.first), ...leaves(node.second)]
+
+    // Start from one pane: tests share a window, so a previous test's splits are still there and
+    // splitting a multi-pane tree would silently produce a different shape than this one expects.
+    for (let guard = 0; guard < 8; guard += 1) {
+      const leavesNow = leaves(st().layoutByWorktree[id] as unknown as Node)
+      if (leavesNow.length <= 1) {
+        break
       }
-      walk(node.first)
-      walk(node.second)
+      // Close the whole pane, tabs included: closeEmptyGroup only drops an empty group, so a pane
+      // that still holds tabs stays behind and keeps the layout tall enough to squeeze the next one.
+      const victim = leavesNow.at(-1)!
+      const ids = (st().unifiedTabsByWorktree[id] ?? [])
+        .filter((entry) => entry.groupId === victim)
+        .map((entry) => entry.id)
+      if (ids.length > 0) {
+        st().closeUnifiedTabs(ids)
+      }
+      const remaining = leaves(st().layoutByWorktree[id] as unknown as Node)
+      if (remaining.length === leavesNow.length) {
+        break
+      }
     }
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the store types layout loosely; this walk only reads the fields it names.
-    walk(st().layoutByWorktree[id] as unknown as Node)
-    for (const groupId of ids) {
+    const root = st().activeGroupIdByWorktree[id]!
+    // Split right, then split the LEFT leaf down: the right pane spans both rows, so the column
+    // seam crosses two joints with one strictly mid-span. A second split of `root` would do
+    // nothing, because root is no longer a leaf.
+    st().createEmptySplitGroup(id, root, 'right')
+    const leftLeaf = leaves(st().layoutByWorktree[id] as unknown as Node)[0]!
+    st().createEmptySplitGroup(id, leftLeaf, 'down')
+
+    for (const groupId of leaves(st().layoutByWorktree[id] as unknown as Node)) {
       st().createTab(id, groupId, undefined, { activate: false })
     }
   }, worktreeId)
@@ -349,38 +363,54 @@ test('the grip stays on the crossing through a long drag', async ({ orcaPage }) 
  * underneath instead of leaving a void, which is what made the joint look taped on. This measures
  * the painted line's span against the seam's own box.
  */
-test('each seam stops short of the joint instead of being painted over', async ({ orcaPage }) => {
+test('each seam is cut where a joint sits, including mid-span', async ({ orcaPage }) => {
   await orcaPage.setViewportSize({ width: 1280, height: 800 })
   await waitForSessionReady(orcaPage)
   const worktreeId = await waitForActiveWorktree(orcaPage)
   await ensureTerminalVisible(orcaPage)
-  await buildQuad(orcaPage, worktreeId)
-  await expect.poll(async () => (await readSeams(orcaPage)).grips.length).toBe(1)
+  await buildTee(orcaPage, worktreeId)
 
-  const ink = await orcaPage.evaluate(() =>
-    [...document.querySelectorAll('.tab-group-split-resize-handle')].map((handle) => {
-      const box = handle.getBoundingClientRect()
-      const line = getComputedStyle(handle, '::after')
-      const vertical = handle.classList.contains('is-vertical')
-      return {
-        vertical,
-        boxSpan: Math.round(vertical ? box.height : box.width),
-        inkSpan: Math.round(Number.parseFloat(vertical ? line.height : line.width)),
-        stopsAtStart: vertical ? Number.parseFloat(line.top) > 0 : Number.parseFloat(line.left) > 0,
-        stopsAtEnd: vertical
-          ? Number.parseFloat(line.bottom) > 0
-          : Number.parseFloat(line.right) > 0
-      }
+  // Wait for the T to be laid out rather than for a handle count: a pane created in the same
+  // batch as its split can be a 40px sliver for a frame, which hides a nested seam.
+  await expect
+    .poll(async () =>
+      orcaPage.evaluate(() => {
+        const boxes = [...document.querySelectorAll('[data-tab-group-strip-id]')].map((strip) =>
+          (strip.parentElement ?? strip).getBoundingClientRect()
+        )
+        return boxes.length === 3 && boxes.every((box) => box.height > 200 && box.width > 200)
+      })
+    )
+    .toBe(true)
+
+  // Every seam that meets a joint carries a hole mask, and the column seam carries one disc per
+  // crossing. A T's column crosses one joint mid-span, where an end inset could never reach.
+  const seams = await orcaPage.evaluate(() => {
+    const grips = [...document.querySelectorAll('.split-corner-grip')].map((el) => {
+      const rect = el.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
     })
-  )
+    return [...document.querySelectorAll<HTMLElement>('.tab-group-split-resize-handle')].map(
+      (handle) => {
+        const box = handle.getBoundingClientRect()
+        const vertical = handle.classList.contains('is-vertical')
+        const crossings = grips.filter((grip) =>
+          vertical
+            ? Math.abs(grip.x - (box.left + box.width / 2)) <= 4
+            : Math.abs(grip.y - (box.top + box.height / 2)) <= 4
+        ).length
+        return { vertical, crossings, mask: handle.style.getPropertyValue('--split-seam-mask') }
+      }
+    )
+  })
 
-  // At least two seam ends shorten, and every shortened end leaves a real gap rather than a
-  // hairline (a sticker leaves the span identical, which is the regression this catches).
-  const shortened = ink.filter((seam) => seam.inkSpan < seam.boxSpan - 6)
-  expect(shortened.length).toBeGreaterThanOrEqual(2)
-  for (const seam of shortened) {
-    expect(seam.stopsAtStart || seam.stopsAtEnd).toBe(true)
+  const jointed = seams.filter((seam) => seam.crossings > 0)
+  expect(jointed.length).toBeGreaterThanOrEqual(1)
+  for (const seam of jointed) {
+    expect(seam.mask, 'a seam meeting a joint must be masked').toContain('radial-gradient')
+    expect(seam.mask.match(/radial-gradient/g)?.length).toBe(seam.crossings)
   }
-  // The seam the joint does not touch keeps its full span.
-  expect(ink.some((seam) => seam.inkSpan >= seam.boxSpan - 1)).toBe(true)
+  // Something was actually masked. (In this T every seam meets a joint, so there is no untouched
+  // seam to compare against here; the 2x2 test covers a seam the joint does not touch.)
+  expect(jointed.length).toBeGreaterThanOrEqual(2)
 })
