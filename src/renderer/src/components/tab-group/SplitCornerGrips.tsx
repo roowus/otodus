@@ -10,11 +10,15 @@ import { acquireWebviewsDragPassthrough } from '../browser-pane/host-guest/drag/
 
 /** Matches the resize handle's 15–85% travel so a corner cannot collapse a pane. */
 const MIN_RATIO = 0.15
+
+/** Diameter of the void the seams leave around a joint, in pixels. Half is inset on each side. */
+export const JOINT_GAP_PX = 22
 const MAX_RATIO = 0.85
 
 /** One seam the grip moves: which handle to resize around and the box its ratio is measured in. */
 type SeamDrag = {
-  handleIndex: number
+  /** The split this seam belongs to, read from the handle itself. */
+  nodePath: string
   direction: 'horizontal' | 'vertical'
   /** The split's own box (the container holding its two panes and this handle). */
   container: HTMLElement
@@ -38,14 +42,77 @@ function seamsForJoint(joint: SplitCornerJoint): SeamDrag[] {
     if (!container || !(firstPane instanceof HTMLElement) || !(secondPane instanceof HTMLElement)) {
       return []
     }
-    return [
-      { handleIndex: index, direction: seamDirection(handle), container, firstPane, secondPane }
-    ]
+    const nodePath = handle.getAttribute('data-split-path')
+    if (nodePath === null) {
+      return []
+    }
+    return [{ nodePath, direction: seamDirection(handle), container, firstPane, secondPane }]
   })
 }
 
+/**
+ * The seam ends that stop at a joint, expressed as "this handle's measured start/end is the joint".
+ *
+ * A seam is one element spanning its container, so the only honest way to open a void around a
+ * crossing is to shorten that element. Each joint touches up to four seam ends: the horizontal
+ * seam's left and right ends, and the vertical seam's top and bottom ends. Marking them here lets
+ * CSS inset just that end's ink, which leaves a real gap rather than a bar-coloured patch over
+ * whatever happens to be underneath.
+ */
+export function seamEndsAtJoints(
+  joints: readonly SplitCornerJoint[],
+  handles: readonly SplitSeam[],
+  tolerance = 4
+): { index: number; start: boolean; end: boolean }[] {
+  const out = new Map<number, { start: boolean; end: boolean }>()
+  const mark = (index: number, side: 'start' | 'end'): void => {
+    const current = out.get(index) ?? { start: false, end: false }
+    current[side] = true
+    out.set(index, current)
+  }
+  for (const joint of joints) {
+    for (const index of [...joint.horizontal, ...joint.vertical]) {
+      const handle = handles[index]
+      if (!handle) {
+        continue
+      }
+      const horizontalSeam = handle.direction === 'horizontal'
+      // The seam runs along x for a horizontal seam and along y for a vertical one.
+      const lo = horizontalSeam ? handle.left : handle.top
+      const hi = horizontalSeam ? handle.right : handle.bottom
+      const at = horizontalSeam ? joint.x : joint.y
+      if (Math.abs(at - lo) <= tolerance) {
+        mark(index, 'start')
+      } else if (Math.abs(at - hi) <= tolerance) {
+        mark(index, 'end')
+      }
+    }
+  }
+  return [...out.entries()].map(([index, sides]) => ({ index, ...sides }))
+}
+
+/** Applies the seam-end marks and the gap width to the DOM. Called outside any state updater. */
+function applySeamGaps(
+  root: HTMLElement,
+  handles: readonly SplitSeam[],
+  joints: SplitCornerJoint[]
+): void {
+  const ends = seamEndsAtJoints(joints, handles)
+  const elements = [...root.querySelectorAll<HTMLElement>('.tab-group-split-resize-handle')]
+  elements.forEach((element, index) => {
+    const marks = ends.find((entry) => entry.index === index)
+    element.toggleAttribute('data-split-gap-start', marks?.start ?? false)
+    element.toggleAttribute('data-split-gap-end', marks?.end ?? false)
+  })
+  root.style.setProperty('--split-joint-gap', `${JOINT_GAP_PX / 2}px`)
+}
+
 /** Measures the handles in this subtree and returns the joints between their seams. */
-function measureJoints(root: HTMLElement): { joints: SplitCornerJoint[]; handles: SplitSeam[] } {
+function measureJoints(root: HTMLElement): {
+  joints: SplitCornerJoint[]
+  handles: SplitSeam[]
+  gap: { handles: SplitSeam[]; joints: SplitCornerJoint[] }
+} {
   const handles: SplitSeam[] = [
     ...root.querySelectorAll<HTMLElement>('.tab-group-split-resize-handle')
   ].map((element, index) => {
@@ -92,8 +159,15 @@ function measureJoints(root: HTMLElement): { joints: SplitCornerJoint[]; handles
     .filter(isGrabbableJoint)
     // A crossing of two panes is a corner, not a junction: the far side has no pane to give.
     .filter((joint) => grabbableQuadrants(corners(joint.x, joint.y, PROBE_X, PROBE_Y)))
-    .map((joint) => ({ ...joint, x: joint.x - origin.left, y: joint.y - origin.top }))
-  return { joints, handles }
+  return {
+    joints: joints.map((joint) => ({
+      ...joint,
+      x: joint.x - origin.left,
+      y: joint.y - origin.top
+    })),
+    handles,
+    gap: { handles, joints }
+  }
 }
 
 /**
@@ -109,7 +183,7 @@ export function SplitCornerGrips({
 }: {
   rootRef: React.RefObject<HTMLElement | null>
   /** Commit every seam the grip moved, in one update, so the pair cannot land skewed. */
-  onRatiosChange: (ratios: { handleIndex: number; ratio: number }[]) => void
+  onRatiosChange: (ratios: { nodePath: string; ratio: number }[]) => void
 }) {
   const [joints, setJoints] = useState<SplitCornerJoint[]>([])
   const [dragging, setDragging] = useState(false)
@@ -127,8 +201,12 @@ export function SplitCornerGrips({
     const measure = (): void => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
+        // Measure and mark outside the updater: React may call a state updater more than once, so
+        // DOM writes belong here, not inside setJoints.
+        const measured = measureJoints(root)
+        applySeamGaps(root, measured.gap.handles, measured.gap.joints)
+        const next = measured.joints
         setJoints((current) => {
-          const next = measureJoints(root).joints
           // Keep identity when nothing moved, so a hovered grip is not recreated mid-gesture.
           const same =
             current.length === next.length &&
@@ -186,11 +264,14 @@ export function SplitCornerGrips({
         const total = first + second || 1
         return first / total
       })
-      const dragged: { handleIndex: number; ratio: number }[] = []
+      const dragged: { nodePath: string; ratio: number }[] = []
       // Place the grip where its own seams now cross. Recomputed from the DOM each move, so it
       // reflects the flexes just written rather than the previous frame's layout.
       followRef.current = (target: SplitCornerJoint) => {
-        const live = measureJoints(rootRef.current ?? document.body)
+        const tree = rootRef.current ?? document.body
+        const live = measureJoints(tree)
+        // The gap travels with the joint, so re-mark the seam ends on every move.
+        applySeamGaps(tree, live.gap.handles, live.gap.joints)
         const matching = live.joints.find(
           (candidate) =>
             candidate.horizontal.some((index) => target.horizontal.includes(index)) &&
@@ -230,7 +311,7 @@ export function SplitCornerGrips({
           // Write during the drag, as the single-seam handle does, and commit once on release.
           drag.firstPane.style.flex = `${clamped} 1 0%`
           drag.secondPane.style.flex = `${1 - clamped} 1 0%`
-          dragged[index] = { handleIndex: drag.handleIndex, ratio: clamped }
+          dragged[index] = { nodePath: drag.nodePath, ratio: clamped }
         })
         // Why on every move: the observers fire on their own frame, so between them the dot sat at
         // the previous crossing while the seams had already moved, then snapped forward. Reading

@@ -7,11 +7,14 @@ const MAX_RATIO = 0.85
 
 export function ResizeHandle({
   direction,
+  nodePath,
   onResizeStart,
   onResizeEnd,
   onRatioChange
 }: {
   direction: 'horizontal' | 'vertical'
+  /** The split this handle resizes, so callers never have to infer it from DOM order. */
+  nodePath?: string
   onResizeStart: () => void
   onResizeEnd?: () => void
   onRatioChange: (ratio: number) => void
@@ -157,6 +160,7 @@ export function ResizeHandle({
 
   return (
     <div
+      data-split-path={nodePath}
       className={`tab-group-split-resize-handle ${
         isHorizontal ? 'is-vertical' : 'is-horizontal'
       }${dragging ? ' is-dragging' : ''}`}

@@ -133,6 +133,7 @@ function SplitNode({
       </div>
       <ResizeHandle
         direction={node.direction}
+        nodePath={nodePath}
         onResizeStart={() => recordFeatureInteraction('terminal-panes')}
         onRatioChange={(nextRatio) =>
           ORCA_LAYOUT_OWNER_IS_MAIN
@@ -193,11 +194,11 @@ export function TabGroupSplitNodeTree({
   const ownedSplitPaths = useMemo(() => splitPathsInRenderOrder(layout), [layout])
 
   const commitCornerRatios = useCallback(
-    (ratios: { handleIndex: number; ratio: number }[]) => {
-      const named = ratios.flatMap(({ handleIndex, ratio }) => {
-        const nodePath = ownedSplitPaths[handleIndex]
-        return nodePath === undefined ? [] : [{ nodePath, ratio }]
-      })
+    (ratios: { nodePath: string; ratio: number }[]) => {
+      // The path comes off the handle itself. Indexing into a separately-computed order was off by
+      // one (the DOM lists a split's own handle before its children's), so a corner drag committed
+      // each ratio to its neighbour's split and the seams landed on the wrong panes.
+      const named = ratios.map(({ nodePath, ratio }) => ({ nodePath, ratio }))
       // One owner command for the whole gesture: the seams share a frame, so they land together.
       setGroupRatiosThroughLayoutOwner(worktreeId, named)
     },

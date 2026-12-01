@@ -155,11 +155,8 @@ test('dragging an L-shape T-grip moves its own seam and the column seam, not the
     (id) => window.__store!.getState().setTabGroupSplitRatio(id, 'second', 0.72),
     worktreeId
   )
-  await expect.poll(async () => (await readSeams(orcaPage)).grips.length).toBe(2)
-
-  // Poll until both seams have actually moved apart AND both grips are placed; an L-shape shows
-  // two joints only once the height difference exceeds the resolver's tolerance, and the grip
-  // layer re-measures on its own frame.
+  // Two joints appear only once the seams are far enough apart to be separate crossings, and the
+  // grip layer re-measures on its own frame after the DOM write, so wait for both conditions.
   await expect
     .poll(async () => {
       const seams = await readSeams(orcaPage)
@@ -345,4 +342,45 @@ test('the grip stays on the crossing through a long drag', async ({ orcaPage }) 
     expect(Math.abs(at.grip[1] - at.cross[1])).toBeLessThanOrEqual(4)
   }
   await orcaPage.mouse.up()
+})
+
+/**
+ * The seams must genuinely stop short of the dot. A patch in the bar's colour covers whatever is
+ * underneath instead of leaving a void, which is what made the joint look taped on. This measures
+ * the painted line's span against the seam's own box.
+ */
+test('each seam stops short of the joint instead of being painted over', async ({ orcaPage }) => {
+  await orcaPage.setViewportSize({ width: 1280, height: 800 })
+  await waitForSessionReady(orcaPage)
+  const worktreeId = await waitForActiveWorktree(orcaPage)
+  await ensureTerminalVisible(orcaPage)
+  await buildQuad(orcaPage, worktreeId)
+  await expect.poll(async () => (await readSeams(orcaPage)).grips.length).toBe(1)
+
+  const ink = await orcaPage.evaluate(() =>
+    [...document.querySelectorAll('.tab-group-split-resize-handle')].map((handle) => {
+      const box = handle.getBoundingClientRect()
+      const line = getComputedStyle(handle, '::after')
+      const vertical = handle.classList.contains('is-vertical')
+      return {
+        vertical,
+        boxSpan: Math.round(vertical ? box.height : box.width),
+        inkSpan: Math.round(Number.parseFloat(vertical ? line.height : line.width)),
+        stopsAtStart: vertical ? Number.parseFloat(line.top) > 0 : Number.parseFloat(line.left) > 0,
+        stopsAtEnd: vertical
+          ? Number.parseFloat(line.bottom) > 0
+          : Number.parseFloat(line.right) > 0
+      }
+    })
+  )
+
+  // At least two seam ends shorten, and every shortened end leaves a real gap rather than a
+  // hairline (a sticker leaves the span identical, which is the regression this catches).
+  const shortened = ink.filter((seam) => seam.inkSpan < seam.boxSpan - 6)
+  expect(shortened.length).toBeGreaterThanOrEqual(2)
+  for (const seam of shortened) {
+    expect(seam.stopsAtStart || seam.stopsAtEnd).toBe(true)
+  }
+  // The seam the joint does not touch keeps its full span.
+  expect(ink.some((seam) => seam.inkSpan >= seam.boxSpan - 1)).toBe(true)
 })

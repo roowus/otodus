@@ -1244,14 +1244,14 @@ html.native-shell .app-layout {
 }
 
 /* Corner junction: where a vertical and a horizontal seam cross, one drag reshapes every pane
-   around the crossing. The dot is drawn in the seams' own colour so the joint reads as the same
-   material as the lines, at a size that matches their weight. The crosshair is gone: the four-way
-   cursor already says what happens, so a second indicator was noise. */
+   around the crossing. The seams stop short of the dot, so the gap is real: the line boxes are
+   shortened around it rather than painted over. A sticker in the bar's colour covered whatever was
+   underneath instead of leaving a void, which read as taped on. */
 .split-corner-grip {
   position: absolute;
-  width: 22px;
-  height: 22px;
-  margin: -11px 0 0 -11px;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
   pointer-events: auto;
   /* `move` is the four-directional arrow: the four-way drag cursor. */
   cursor: move;
@@ -1260,27 +1260,14 @@ html.native-shell .app-layout {
   touch-action: none;
 }
 
-/* The moat: a band of the bar's own colour, growing out of the crossing, painted OVER the seam
-   lines so they stop short of the dot and the joint reads as one piece rather than two lines that
-   happen to overlap. Its radius is the visual gap around the dot. */
-.split-corner-grip::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--tab-bar, var(--card));
-  border-radius: 50%;
-}
-
-/* The dot: same colour as the seams, at the seams' own weight (3px), so it reads as the lines
-   thickening into a handle rather than a separate badge. */
+/* The dot: the seams' own colour at their own weight, so the joint reads as the lines thickening
+   into a handle. */
 .split-corner-grip::before {
   content: '';
-  position: absolute;
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--split-divider-setting, var(--split-divider));
-  z-index: 1;
   transition:
     background 100ms ease,
     transform 100ms ease;
@@ -1290,6 +1277,37 @@ html.native-shell .app-layout {
 .split-corner-grip.is-dragging::before {
   background: var(--split-divider-hover);
   transform: scale(1.15);
+}
+
+/**
+ * The gap itself. Each seam paints its line with `left/right: 0` (or `top/bottom: 0`) on an
+ * absolutely-positioned ::after, so a margin there is inert. The inset has to move the edges that
+ * are actually set: a horizontal seam's ink is inset from the left or the right, a vertical seam's
+ * from the top or the bottom. `--split-joint-gap` is published on the pane root by JS, so the void
+ * is real empty space and nothing is painted over whatever sits underneath.
+ */
+/* Why plain rules, not a nested @layer: the whole of main.css already sits inside `@layer base`,
+   so an `@layer utilities { ... }` here is a SUB-layer of base and loses to base's own rules. The
+   gap rules therefore live unlayered-in-base, after the seam rules, which is what wins here.
+   Why presence selectors: the attribute is written by toggleAttribute, so its value is empty. */
+.tab-group-split-resize-handle.is-horizontal[data-split-gap-start]::after {
+  left: var(--split-joint-gap, 0px);
+  right: 0;
+}
+
+.tab-group-split-resize-handle.is-horizontal[data-split-gap-end]::after {
+  left: 0;
+  right: var(--split-joint-gap, 0px);
+}
+
+.tab-group-split-resize-handle.is-vertical[data-split-gap-start]::after {
+  top: var(--split-joint-gap, 0px);
+  bottom: 0;
+}
+
+.tab-group-split-resize-handle.is-vertical[data-split-gap-end]::after {
+  top: 0;
+  bottom: var(--split-joint-gap, 0px);
 }
 
 .tab-group-split-resize-handle:hover::after,
